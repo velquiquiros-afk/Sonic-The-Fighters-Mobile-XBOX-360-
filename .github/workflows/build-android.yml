@@ -46,6 +46,7 @@ jobs:
 
       - name: Instalar NDK 28.2.13676358 y Build-Tools
         run: |
+          yes | sdkmanager --licenses || true
           sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
 
       - name: 6. Compilar ReXGlue SDK para Host (Linux) y Android (arm64-v8a)
