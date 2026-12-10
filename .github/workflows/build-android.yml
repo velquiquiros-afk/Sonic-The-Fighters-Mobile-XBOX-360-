@@ -29,11 +29,15 @@ jobs:
           submodules: recursive
           path: rexglue-src
 
-      - name: 4. Instalar dependencias de compilación (Clang, Ninja, CMake, Vulkan y VMA)
+      - name: 4. Instalar dependencias completas (Vulkan, VMA, Audio y X11)
         run: |
           sudo apt-get update
           sudo apt-get install -y clang llvm lld ninja-build cmake pkg-config \
-            libvulkan-dev libvulkan-memory-allocator-dev glslang-tools
+            libvulkan-dev libvulkan-memory-allocator-dev glslang-tools \
+            libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev \
+            libxi-dev libxfixes-dev libxss-dev libxtst-dev libgl1-mesa-dev \
+            libwayland-dev libxkbcommon-dev libasound2-dev libpulse-dev \
+            libdbus-1-dev libudev-dev libibus-1.0-dev libdrm-dev libgbm-dev
 
       - name: 5. Configurar JDK 17 y Android SDK / NDK 28
         uses: actions/setup-java@v4
@@ -57,25 +61,29 @@ jobs:
           echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/28.2.13676358" >> $GITHUB_ENV
           echo "$SDK_ROOT/platform-tools" >> $GITHUB_PATH
 
-      - name: 6. Compilar SOLO la herramienta CLI rexglue (Linux) y el runtime (Android ARM64)
+      - name: 6. Compilar herramienta rexglue (Linux) y runtime (Android ARM64)
         run: |
           VMA_DIR=$(dirname $(find /usr/include -name "vk_mem_alloc.h" | head -n 1))
           mkdir -p rexglue-sdk/bin
 
-          # 6A. Compilar únicamente el binario 'rexglue' sin módulos gráficos ni tests
-          cmake -S rexglue-src -B build-rex-host -G Ninja \
+          # 6A. Configurar y compilar CLI rexglue
+          if ! cmake -S rexglue-src -B build-rex-host -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=clang \
             -DCMAKE_CXX_COMPILER=clang++ \
             -DREXGLUE_VMA_INCLUDE_DIR="$VMA_DIR" \
             -DREXGLUE_BUILD_TESTS=OFF \
             -DREXGLUE_BUILD_PPC_TESTS=OFF \
-            -DREXGLUE_ENABLE_TRACY=OFF
+            -DREXGLUE_ENABLE_TRACY=OFF > cmake_host.log 2>&1; then
+            tail -n 30 cmake_host.log
+            exit 1
+          fi
+
           cmake --build build-rex-host --target rexglue -j$(nproc)
           cp $(find build-rex-host -name "rexglue" -type f | head -n 1) rexglue-sdk/bin/
 
-          # 6B. Compilar librerías runtime para Android arm64-v8a
-          cmake -S rexglue-src -B build-rex-android -G Ninja \
+          # 6B. Configurar y compilar runtime Android arm64-v8a
+          if ! cmake -S rexglue-src -B build-rex-android -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-29 \
@@ -85,7 +93,11 @@ jobs:
             -DREXGLUE_BUILD_TESTS=OFF \
             -DREXGLUE_BUILD_PPC_TESTS=OFF \
             -DREXGLUE_ENABLE_TRACY=OFF \
-            -DCMAKE_INSTALL_PREFIX=$PWD/rexglue-sdk-android-arm64
+            -DCMAKE_INSTALL_PREFIX=$PWD/rexglue-sdk-android-arm64 > cmake_android.log 2>&1; then
+            tail -n 30 cmake_android.log
+            exit 1
+          fi
+
           cmake --build build-rex-android --target install -j$(nproc)
 
       - name: 7. Preparar carpeta _unpacked con default.xex, .farc y .bin
