@@ -21,10 +21,11 @@ jobs:
           repository: ZinexDa/sonic-the-fighters-recomp
           path: port_src
 
-      - name: 3. Clonar ReXGlue SDK (v0.11.0)
+      - name: 3. Clonar ReXGlue SDK (tag v0.11.0)
         uses: actions/checkout@v4
         with:
           repository: rexglue/rexglue-sdk
+          ref: v0.11.0
           submodules: recursive
           path: rexglue-src
 
@@ -33,7 +34,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang llvm lld ninja-build cmake pkg-config \
             libvulkan-dev libsdl3-dev libx11-dev libxrandr-dev libxinerama-dev \
-            libxcursor-dev libxi-dev libgl1-mesa-dev libwayland-dev libxkbcommon-dev
+            libxcursor-dev libxi-dev libgl1-mesa-dev libwayland-dev libxkbcommon-dev \
+            libasound2-dev libpulse-dev libdbus-1-dev libudev-dev
 
       - name: 5. Configurar JDK 17 y Android SDK / NDK 28
         uses: actions/setup-java@v4
@@ -57,23 +59,27 @@ jobs:
           echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/28.2.13676358" >> $GITHUB_ENV
           echo "$SDK_ROOT/platform-tools" >> $GITHUB_PATH
 
-      - name: 6. Compilar ReXGlue SDK para Host (Linux) y Android (arm64-v8a)
+      - name: 6. Compilar ReXGlue SDK v0.11.0 para Host (Linux) y Android (arm64-v8a)
         run: |
-          # Compilar herramienta de generación de código para Linux
+          # 6A. Compilar herramienta codegen para Linux
           cmake -S rexglue-src -B build-rex-host -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=clang \
             -DCMAKE_CXX_COMPILER=clang++ \
+            -DREXGLUE_BUILD_TESTS=OFF \
+            -DREXGLUE_BUILD_PPC_TESTS=OFF \
             -DCMAKE_INSTALL_PREFIX=$PWD/rexglue-sdk
           cmake --build build-rex-host --target install
 
-          # Compilar librerías runtime para Android arm64-v8a
+          # 6B. Compilar librerías runtime para Android arm64-v8a
           cmake -S rexglue-src -B build-rex-android -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-29 \
             -DCMAKE_BUILD_TYPE=Release \
-            -DREXGLUE_BUILD_TOOLS=OFF \
+            -DREXGLUE_BUILD_TESTS=OFF \
+            -DREXGLUE_BUILD_PPC_TESTS=OFF \
+            -DREXGLUE_ENABLE_TRACY=OFF \
             -DCMAKE_INSTALL_PREFIX=$PWD/rexglue-sdk-android-arm64
           cmake --build build-rex-android --target install
 
@@ -105,7 +111,6 @@ jobs:
           mkdir -p app/src/main/assets/_unpacked
           cp -r ../_unpacked/* app/src/main/assets/_unpacked/
 
-          # Asegurar que Gradle no comprima los archivos grandes del juego
           if ! grep -q "noCompress" app/build.gradle*; then
             sed -i '/android {/a \    androidResources { noCompress "farc", "bin", "xex", "adx", "acb", "acf" }' app/build.gradle*
           fi
