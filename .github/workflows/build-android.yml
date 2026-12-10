@@ -29,11 +29,12 @@ jobs:
           submodules: recursive
           path: rexglue-src
 
-      - name: 4. Instalar dependencias de compilación (Clang, Ninja, CMake, Vulkan)
+      - name: 4. Instalar dependencias de compilación (Clang, Ninja, CMake, Vulkan y VMA)
         run: |
           sudo apt-get update
           sudo apt-get install -y clang llvm lld ninja-build cmake pkg-config \
-            libvulkan-dev libsdl3-dev libx11-dev libxrandr-dev libxinerama-dev \
+            libvulkan-dev libvulkan-memory-allocator-dev glslang-tools \
+            libsdl3-dev libx11-dev libxrandr-dev libxinerama-dev \
             libxcursor-dev libxi-dev libgl1-mesa-dev libwayland-dev libxkbcommon-dev \
             libasound2-dev libpulse-dev libdbus-1-dev libudev-dev
 
@@ -61,11 +62,14 @@ jobs:
 
       - name: 6. Compilar ReXGlue SDK v0.11.0 para Host (Linux) y Android (arm64-v8a)
         run: |
+          VMA_DIR=$(dirname $(find /usr/include -name "vk_mem_alloc.h" | head -n 1))
+
           # 6A. Compilar herramienta codegen para Linux
           cmake -S rexglue-src -B build-rex-host -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=clang \
             -DCMAKE_CXX_COMPILER=clang++ \
+            -DREXGLUE_VMA_INCLUDE_DIR="$VMA_DIR" \
             -DREXGLUE_BUILD_TESTS=OFF \
             -DREXGLUE_BUILD_PPC_TESTS=OFF \
             -DCMAKE_INSTALL_PREFIX=$PWD/rexglue-sdk
@@ -77,6 +81,7 @@ jobs:
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-29 \
             -DCMAKE_BUILD_TYPE=Release \
+            -DREXGLUE_VMA_INCLUDE_DIR="$VMA_DIR" \
             -DREXGLUE_BUILD_TESTS=OFF \
             -DREXGLUE_BUILD_PPC_TESTS=OFF \
             -DREXGLUE_ENABLE_TRACY=OFF \
