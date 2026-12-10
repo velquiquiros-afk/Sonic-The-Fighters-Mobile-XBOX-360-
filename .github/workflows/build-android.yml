@@ -24,7 +24,7 @@ jobs:
       - name: 3. Descargar ReXGlue SDK v0.11.0 para Linux (ZIP oficial)
         run: |
           mkdir -p rexglue-sdk
-          curl -fL "https://github.com" -o rexglue-linux.zip
+          curl -fL "https://github.com/rexglue/rexglue-sdk" -o rexglue-linux.zip
           unzip -q rexglue-linux.zip -d rexglue-sdk
           # Mover contenido si viene dentro de una subcarpeta
           if [ ! -d "rexglue-sdk/bin" ]; then
