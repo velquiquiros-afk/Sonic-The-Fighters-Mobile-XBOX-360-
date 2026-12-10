@@ -1,0 +1,111 @@
+name: Build Sonic The Fighters 360 Full Android APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-full-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 1. Descargar archivos del juego desde tu repositorio
+        uses: actions/checkout@v4
+        with:
+          path: game_repo
+
+      - name: 2. Clonar el motor recompilado (ZinexDa/sonic-the-fighters-recomp)
+        uses: actions/checkout@v4
+        with:
+          repository: ZinexDa/sonic-the-fighters-recomp
+          path: port_src
+
+      - name: 3. Clonar ReXGlue SDK (v0.11.0)
+        uses: actions/checkout@v4
+        with:
+          repository: rexglue/rexglue-sdk
+          submodules: recursive
+          path: rexglue-src
+
+      - name: 4. Instalar dependencias de compilación (Clang, Ninja, CMake, Vulkan)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld ninja-build cmake pkg-config \
+            libvulkan-dev libsdl3-dev libx11-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxi-dev libgl1-mesa-dev libwayland-dev libxkbcommon-dev
+
+      - name: 5. Configurar JDK 17 y Android SDK / NDK 28
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Instalar NDK 28.2.13676358 y Build-Tools
+        run: |
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+
+      - name: 6. Compilar ReXGlue SDK para Host (Linux) y Android (arm64-v8a)
+        run: |
+          # Compilar herramienta de generación de código para Linux
+          cmake -S rexglue-src -B build-rex-host -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_INSTALL_PREFIX=$PWD/rexglue-sdk
+          cmake --build build-rex-host --target install
+
+          # Compilar librerías runtime para Android arm64-v8a
+          cmake -S rexglue-src -B build-rex-android -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-29 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DREXGLUE_BUILD_TOOLS=OFF \
+            -DCMAKE_INSTALL_PREFIX=$PWD/rexglue-sdk-android-arm64
+          cmake --build build-rex-android --target install
+
+      - name: 7. Preparar carpeta _unpacked con default.xex, .farc y .bin
+        run: |
+          mkdir -p port_src/_unpacked
+          cp -r game_repo/*.xex game_repo/*.farc game_repo/*.bin game_repo/*.adx \
+                game_repo/*.acf game_repo/*.acb game_repo/*.xml game_repo/*.png \
+                port_src/_unpacked/ 2>/dev/null || true
+          if [ -d "game_repo/AvatarAssetPack" ]; then
+            cp -r game_repo/AvatarAssetPack port_src/_unpacked/
+          fi
+
+      - name: 8. Recompilar default.xex a C++ y compilar libstf_xbla.so (ARM64)
+        working-directory: port_src
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_HOME }}
+        run: |
+          # Ejecutar codegen de ReXGlue sobre default.xex
+          ../rexglue-sdk/bin/rexglue codegen stf_xbla_manifest.toml
+
+          # Compilar librería nativa para Android arm64-v8a
+          cmake --preset android-arm64-release
+          cmake --build --preset android-arm64-release
+
+      - name: 9. Empaquetar los datos del juego dentro de assets y generar el APK
+        working-directory: port_src/android
+        run: |
+          mkdir -p app/src/main/assets/_unpacked
+          cp -r ../_unpacked/* app/src/main/assets/_unpacked/
+
+          # Asegurar que Gradle no comprima los archivos grandes del juego
+          if ! grep -q "noCompress" app/build.gradle*; then
+            sed -i '/android {/a \    androidResources { noCompress "farc", "bin", "xex", "adx", "acb", "acf" }' app/build.gradle*
+          fi
+
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: 10. Subir APK completo para descargar
+        uses: actions/upload-artifact@v4
+        with:
+          name: SonicTheFighters360-Playable-ARM64
+          path: port_src/android/app/build/outputs/apk/debug/app-debug.apk
