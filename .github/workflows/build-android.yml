@@ -21,20 +21,7 @@ jobs:
           repository: ZinexDa/sonic-the-fighters-recomp
           path: port_src
 
-      - name: 3. Descargar ReXGlue SDK v0.11.0 para Linux (ZIP oficial)
-        run: |
-          mkdir -p rexglue-sdk
-          curl -fL "https://github.com/rexglue/rexglue-sdk" -o rexglue-linux.zip
-          unzip -q rexglue-linux.zip -d rexglue-sdk
-          # Mover contenido si viene dentro de una subcarpeta
-          if [ ! -d "rexglue-sdk/bin" ]; then
-            SUBDIR=$(find rexglue-sdk -mindepth 1 -maxdepth 1 -type d | head -n 1)
-            if [ -n "$SUBDIR" ]; then
-              mv "$SUBDIR"/* rexglue-sdk/
-            fi
-          fi
-
-      - name: 4. Clonar código fuente de ReXGlue SDK v0.11.0 para runtime Android
+      - name: 3. Clonar ReXGlue SDK oficial (v0.11.0)
         uses: actions/checkout@v4
         with:
           repository: rexglue/rexglue-sdk
@@ -42,13 +29,13 @@ jobs:
           submodules: recursive
           path: rexglue-src
 
-      - name: 5. Instalar dependencias de compilación (Clang, Ninja, CMake, Vulkan y VMA)
+      - name: 4. Instalar dependencias de compilación (Clang, Ninja, CMake, Vulkan y VMA)
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang llvm lld ninja-build cmake pkg-config unzip \
+          sudo apt-get install -y clang llvm lld ninja-build cmake pkg-config \
             libvulkan-dev libvulkan-memory-allocator-dev glslang-tools
 
-      - name: 6. Configurar JDK 17 y Android SDK / NDK 28
+      - name: 5. Configurar JDK 17 y Android SDK / NDK 28
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
@@ -70,10 +57,24 @@ jobs:
           echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/28.2.13676358" >> $GITHUB_ENV
           echo "$SDK_ROOT/platform-tools" >> $GITHUB_PATH
 
-      - name: 7. Compilar runtime de ReXGlue SDK para Android (arm64-v8a)
+      - name: 6. Compilar SOLO la herramienta CLI rexglue (Linux) y el runtime (Android ARM64)
         run: |
           VMA_DIR=$(dirname $(find /usr/include -name "vk_mem_alloc.h" | head -n 1))
+          mkdir -p rexglue-sdk/bin
 
+          # 6A. Compilar únicamente el binario 'rexglue' sin módulos gráficos ni tests
+          cmake -S rexglue-src -B build-rex-host -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DREXGLUE_VMA_INCLUDE_DIR="$VMA_DIR" \
+            -DREXGLUE_BUILD_TESTS=OFF \
+            -DREXGLUE_BUILD_PPC_TESTS=OFF \
+            -DREXGLUE_ENABLE_TRACY=OFF
+          cmake --build build-rex-host --target rexglue -j$(nproc)
+          cp $(find build-rex-host -name "rexglue" -type f | head -n 1) rexglue-sdk/bin/
+
+          # 6B. Compilar librerías runtime para Android arm64-v8a
           cmake -S rexglue-src -B build-rex-android -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
             -DANDROID_ABI=arm64-v8a \
@@ -85,9 +86,9 @@ jobs:
             -DREXGLUE_BUILD_PPC_TESTS=OFF \
             -DREXGLUE_ENABLE_TRACY=OFF \
             -DCMAKE_INSTALL_PREFIX=$PWD/rexglue-sdk-android-arm64
-          cmake --build build-rex-android --target install
+          cmake --build build-rex-android --target install -j$(nproc)
 
-      - name: 8. Preparar carpeta _unpacked con default.xex, .farc y .bin
+      - name: 7. Preparar carpeta _unpacked con default.xex, .farc y .bin
         run: |
           mkdir -p port_src/_unpacked
           cp -r game_repo/*.xex game_repo/*.farc game_repo/*.bin game_repo/*.adx \
@@ -97,19 +98,17 @@ jobs:
             cp -r game_repo/AvatarAssetPack port_src/_unpacked/
           fi
 
-      - name: 9. Recompilar default.xex a C++ y compilar libstf_xbla.so (ARM64)
+      - name: 8. Recompilar default.xex a C++ y compilar libstf_xbla.so (ARM64)
         working-directory: port_src
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_HOME }}
         run: |
-          REX_BIN=$(find ../rexglue-sdk -name "rexglue" -type f | head -n 1)
-          chmod +x "$REX_BIN"
-          "$REX_BIN" codegen stf_xbla_manifest.toml
+          ../rexglue-sdk/bin/rexglue codegen stf_xbla_manifest.toml
 
           cmake --preset android-arm64-release
           cmake --build --preset android-arm64-release
 
-      - name: 10. Empaquetar los datos del juego dentro de assets y generar el APK
+      - name: 9. Empaquetar los datos del juego dentro de assets y generar el APK
         working-directory: port_src/android
         run: |
           mkdir -p app/src/main/assets/_unpacked
@@ -122,7 +121,7 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: 11. Subir APK completo para descargar
+      - name: 10. Subir APK completo para descargar
         uses: actions/upload-artifact@v4
         with:
           name: SonicTheFighters360-Playable-ARM64
